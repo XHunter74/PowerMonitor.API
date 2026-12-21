@@ -3,6 +3,7 @@ import ModbusRTU from 'modbus-serial';
 import { Injectable, Inject } from '@nestjs/common';
 import type { Logger } from 'winston';
 import { WINSTON_LOGGER } from '../logger/logger.module';
+import { formatError } from '../../shared/utils/utils';
 
 export interface ModbusReadingModel {
     voltage: number;
@@ -67,7 +68,7 @@ export class ModbusService {
         } catch (err) {
             this.portHealthy = false;
             this.logger.error(
-                `[ModbusService].connectAndStartPolling => Connection failed to '${this.portPath}': ${err}`,
+                `[ModbusService].connectAndStartPolling => Connection failed to '${this.portPath}': ${formatError(err)}`,
             );
             if (!this.closedByUser && this.reconnectEnabled) {
                 this.scheduleReconnect();
@@ -96,7 +97,9 @@ export class ModbusService {
         try {
             this.client.close();
         } catch (err) {
-            this.logger.warn(`[ModbusService].closeClient => Error during close: ${err}`);
+            this.logger.warn(
+                `[ModbusService].closeClient => Error during close: ${formatError(err)}`,
+            );
         }
     }
 
@@ -162,14 +165,14 @@ export class ModbusService {
                 // Keep the port open and keep polling so the reply is seen as soon as it comes.
                 if (this.consecutiveTimeouts === 0) {
                     this.logger.warn(
-                        `[ModbusService].pollOnce => Meter does not reply on '${this.portPath}': ${err}`,
+                        `[ModbusService].pollOnce => Meter does not reply on '${this.portPath}': ${formatError(err)}`,
                     );
                 }
                 this.consecutiveTimeouts++;
                 return;
             }
             this.logger.error(
-                `[ModbusService].pollOnce => Read error on '${this.portPath}': ${err}`,
+                `[ModbusService].pollOnce => Read error on '${this.portPath}': ${formatError(err)}`,
             );
             this.stopPolling();
             this.closeClient();
