@@ -14,6 +14,7 @@ import { MessagesModule } from '../messages/messages.module';
 import { VoltageData } from '../../entities/voltage-data.entity';
 import { ModbusService } from './modbus.service';
 import { EnergyMetering } from '../../entities/energy-metering';
+import { PowerStateService } from './power-state.service';
 
 @Module({
     imports: [
@@ -31,7 +32,13 @@ import { EnergyMetering } from '../../entities/energy-metering';
         ]),
     ],
     controllers: [],
-    providers: [PowerAvailabilityService, CollectDataService, DataService, ModbusService],
-    exports: [CollectDataService, PowerAvailabilityService, DataService],
+    providers: [
+        PowerAvailabilityService,
+        CollectDataService,
+        DataService,
+        ModbusService,
+        PowerStateService,
+    ],
+    exports: [CollectDataService, PowerAvailabilityService, DataService, PowerStateService],
 })
 export class CollectDataModule {}

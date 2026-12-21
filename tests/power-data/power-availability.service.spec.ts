@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { PowerAvailabilityService } from '../../src/modules/power-data/power-availability.service';
 import { PowerAvailability } from '../../src/entities/power-availability.entity';
+import { PowerState } from '../../src/modules/collect-data/power-state.service';
 
 // Mocks
 class LoggerMock {
@@ -104,5 +105,151 @@ describe('PowerAvailabilityService', () => {
         fsStub.writeFile.yields(new Error('fail'));
         service.processApplicationShutdown('SIGINT');
         expect(logger.debug.called).to.be.true;
+    });
+    describe('power state changes', () => {
+        let readFileSync: sinon.SinonStub;
+        let writeFileSync: sinon.SinonStub;
+        let lastRecord: PowerAvailability;
+
+        const qb = (max: number | null) => ({
+            select: sinon.stub().returnsThis(),
+            getRawOne: sinon.stub().resolves({ max }),
+        });
+
+        beforeEach(() => {
+            readFileSync = sinon.stub();
+            writeFileSync = sinon.stub();
+            sinon.replace(require('fs'), 'readFileSync', readFileSync);
+            sinon.replace(require('fs'), 'writeFileSync', writeFileSync);
+            lastRecord = new PowerAvailability();
+            lastRecord.id = 5;
+            lastRecord.created = new Date('2026-12-21T08:00:00Z');
+            lastRecord.updated = new Date('2026-12-21T10:00:04Z');
+            repo.createQueryBuilder.returns(qb(5));
+            repo.findOne.resolves(lastRecord);
+            repo.save.resolves({});
+            (service as any).isUpdateBlocked = false;
+        });
+
+        it('power off closes the last record at the outage time and writes the marker', async () => {
+            const at = new Date('2026-12-21T10:00:00Z');
+            await service.processPowerStateChange({
+                previous: PowerState.On,
+                state: PowerState.Off,
+                at,
+            });
+            expect(repo.save.calledOnce).to.be.true;
+            expect(repo.save.firstCall.args[0].updated.getTime()).to.equal(at.getTime());
+            expect(writeFileSync.calledOnceWith('power.off', at.toISOString())).to.be.true;
+        });
+
+        it('heartbeat does not extend the record while the power is off', async () => {
+            await service.processPowerStateChange({
+                previous: PowerState.On,
+                state: PowerState.Off,
+                at: new Date('2026-12-21T10:00:00Z'),
+            });
+            repo.save.resetHistory();
+            await service.updatePowerAvailability();
+            expect(repo.save.called).to.be.false;
+        });
+
+        it('power on after an outage starts a new record and removes the marker', async () => {
+            await service.processPowerStateChange({
+                previous: PowerState.On,
+                state: PowerState.Off,
+                at: new Date('2026-12-21T10:00:00Z'),
+            });
+            repo.save.resetHistory();
+            fsStub.existsSync.returns(true);
+            const at = new Date('2026-12-21T12:00:00Z');
+            await service.processPowerStateChange({
+                previous: PowerState.Off,
+                state: PowerState.On,
+                at,
+            });
+            expect(repo.save.calledOnce).to.be.true;
+            const saved = repo.save.firstCall.args[0];
+            expect(saved.id).to.be.undefined;
+            expect(saved.created.getTime()).to.equal(at.getTime());
+            expect(fsStub.unlinkSync.calledOnceWith('power.off')).to.be.true;
+
+            repo.save.resetHistory();
+            await service.updatePowerAvailability();
+            expect(repo.save.calledOnce).to.be.true;
+        });
+
+        it('power on without a preceding outage changes nothing', async () => {
+            await service.processPowerStateChange({
+                previous: PowerState.Unknown,
+                state: PowerState.On,
+                at: new Date(),
+            });
+            expect(repo.save.called).to.be.false;
+        });
+
+        it('a second power off is ignored', async () => {
+            const change = {
+                previous: PowerState.On,
+                state: PowerState.Off,
+                at: new Date('2026-12-21T10:00:00Z'),
+            };
+            await service.processPowerStateChange(change);
+            await service.processPowerStateChange(change);
+            expect(repo.save.calledOnce).to.be.true;
+        });
+
+        it('restart during an outage keeps the closed record and waits for the power', async () => {
+            fsStub.existsSync.callsFake((f: string) => f === 'server.off' || f === 'power.off');
+            readFileSync.returns('2026-12-21T10:00:00.000Z');
+            await service.processApplicationStart();
+            expect(fsStub.unlinkSync.calledOnceWith('server.off')).to.be.true;
+            expect(repo.save.called).to.be.false;
+
+            await service.updatePowerAvailability();
+            expect(repo.save.called).to.be.false;
+
+            const at = new Date('2026-12-21T12:00:00Z');
+            await service.processPowerStateChange({
+                previous: PowerState.Unknown,
+                state: PowerState.On,
+                at,
+            });
+            expect(repo.save.calledOnce).to.be.true;
+            expect(repo.save.firstCall.args[0].created.getTime()).to.equal(at.getTime());
+        });
+
+        it('unexpected restart during an outage does not create a record', async () => {
+            fsStub.existsSync.callsFake((f: string) => f === 'power.off');
+            readFileSync.returns('2026-12-21T10:00:00.000Z');
+            await service.processApplicationStart();
+            expect(repo.save.called).to.be.false;
+        });
+
+        it('an unreadable marker falls back to the old startup logic', async () => {
+            fsStub.existsSync.returns(false);
+            await service.processApplicationStart();
+            expect(repo.save.calledOnce).to.be.true;
+        });
+
+        it('heartbeat and power off do not overlap', async () => {
+            let release: () => void;
+            repo.findOne.onFirstCall().returns(
+                new Promise((resolve) => {
+                    release = () => resolve(lastRecord);
+                }),
+            );
+            const heartbeat = service.updatePowerAvailability();
+            const at = new Date('2026-12-21T10:00:00Z');
+            const off = service.processPowerStateChange({
+                previous: PowerState.On,
+                state: PowerState.Off,
+                at,
+            });
+            release();
+            await Promise.all([heartbeat, off]);
+            expect(repo.save.calledTwice).to.be.true;
+            expect(repo.save.secondCall.args[0].updated.getTime()).to.equal(at.getTime());
+        });
     });
 });

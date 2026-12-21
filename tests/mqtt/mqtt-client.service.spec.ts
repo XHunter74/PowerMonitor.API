@@ -25,6 +25,7 @@ describe('MqttClientService', () => {
         servicesService = { getSystemUptimeSeconds: sinon.stub().returns(123) };
         collectDataService = {
             SerialPortState: true,
+            PowerState: 'on',
             getSensorsData: { subscribe: sinon.stub().returns({ unsubscribe: sinon.stub() }) },
         };
         mqttConnectionService = {
@@ -75,6 +76,7 @@ describe('MqttClientService', () => {
         expect(result).to.have.property('PowerData', 5.67);
         expect(result).to.have.property('Uptime', 456);
         expect(result).to.have.property('SerialState', 0);
+        expect(result).to.have.property('PowerState', 1);
     });
 
     it('processApplicationShutdown unsubscribes and logs', () => {

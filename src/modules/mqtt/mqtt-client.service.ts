@@ -11,6 +11,7 @@ import { SensorsDataModel } from '../../shared/models/sensors-data.model';
 import { MqttConnectionService } from './mqtt-connection.service';
 import { daysInMonth } from '../../shared/utils/date-functions';
 import { Subscription } from 'rxjs';
+import { PowerState } from '../collect-data/power-state.service';
 
 @Injectable()
 export class MqttClientService {
@@ -90,6 +91,10 @@ export class MqttClientService {
         result.PowerData = powerData;
         result.Uptime = this.servicesService.getSystemUptimeSeconds();
         result.SerialState = this.collectDataService.SerialPortState ? 1 : 0;
+        // 1 - power is on, 0 - power is off, -1 - not determined yet
+        const powerState = this.collectDataService.PowerState;
+        result.PowerState =
+            powerState === PowerState.On ? 1 : powerState === PowerState.Off ? 0 : -1;
         return result;
     }
 

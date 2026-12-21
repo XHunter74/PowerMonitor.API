@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { ScheduledTasksService } from '../../src/modules/scheduled-tasks/scheduled-tasks.service';
+import { Subject } from 'rxjs';
 
 describe('ScheduledTasksService', () => {
     let service: ScheduledTasksService;
@@ -13,6 +14,8 @@ describe('ScheduledTasksService', () => {
     let mqttService: any;
     let entityManager: any;
     let tokensRepo: any;
+    let powerStateService: any;
+    let stateChanges: Subject<any>;
 
     beforeEach(() => {
         logger = { info: sinon.stub(), debug: sinon.stub(), error: sinon.stub() };
@@ -20,6 +23,12 @@ describe('ScheduledTasksService', () => {
             processApplicationStart: sinon.stub(),
             processApplicationShutdown: sinon.stub(),
             updatePowerAvailability: sinon.stub().resolves(),
+            processPowerStateChange: sinon.stub().resolves(),
+        };
+        stateChanges = new Subject<any>();
+        powerStateService = {
+            stateChanges: stateChanges.asObservable(),
+            check: sinon.stub(),
         };
         collectDataService = {
             start: sinon.stub(),
@@ -50,6 +59,7 @@ describe('ScheduledTasksService', () => {
             mqttService,
             entityManager,
             tokensRepo,
+            powerStateService,
         );
     });
 
@@ -72,6 +82,29 @@ describe('ScheduledTasksService', () => {
             config.isDevEnvironment = true;
             await service.runOnStart();
             expect(powerAvailabilityService.processApplicationStart.called).to.be.false;
+            stateChanges.next({ state: 'off', previous: 'on', at: new Date() });
+            expect(powerAvailabilityService.processPowerStateChange.called).to.be.false;
+        });
+
+        it('should forward power state changes after start', async () => {
+            await service.runOnStart();
+            const change = { state: 'off', previous: 'on', at: new Date() };
+            stateChanges.next(change);
+            expect(powerAvailabilityService.processPowerStateChange.calledOnceWith(change)).to.be
+                .true;
+        });
+    });
+
+    describe('runEverySecond', () => {
+        it('should check the power state', () => {
+            service.runEverySecond();
+            expect(powerStateService.check.calledOnce).to.be.true;
+        });
+
+        it('should catch and log errors', () => {
+            powerStateService.check.throws(new Error('fail'));
+            service.runEverySecond();
+            expect(logger.debug.calledOnce).to.be.true;
         });
     });
 

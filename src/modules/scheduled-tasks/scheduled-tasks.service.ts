@@ -14,9 +14,13 @@ import { MqttClientService } from '../mqtt/mqtt-client.service';
 import { EnergyMeteringService } from '../power-data/energy-metering.service';
 import { Interval, Timeout } from '@nestjs/schedule';
 import { Intervals } from '../../config/constants';
+import { PowerStateService } from '../collect-data/power-state.service';
+import { Subscription } from 'rxjs';
 
 @Injectable()
 export class ScheduledTasksService implements OnApplicationShutdown {
+    private powerStateSubscription: Subscription | null = null;
+
     constructor(
         @Inject(WINSTON_LOGGER) private readonly logger: Logger,
         private readonly powerAvailabilityService: PowerAvailabilityService,
@@ -27,6 +31,7 @@ export class ScheduledTasksService implements OnApplicationShutdown {
         private readonly mqttService: MqttClientService,
         private readonly entityManager: EntityManager,
         @InjectRepository(UserTokensEntity) private tokensRepository: Repository<UserTokensEntity>,
+        private readonly powerStateService: PowerStateService,
     ) {}
 
     @Timeout(Intervals.OneSecond)
@@ -34,11 +39,34 @@ export class ScheduledTasksService implements OnApplicationShutdown {
         this.logger.info(`[${ScheduledTasksService.name}].${this.runOnStart.name} => Start`);
         if (!this.config.isDevEnvironment) {
             await this.powerAvailabilityService.processApplicationStart();
+            this.powerStateSubscription = this.powerStateService.stateChanges.subscribe(
+                (change) => {
+                    this.powerAvailabilityService
+                        .processPowerStateChange(change)
+                        .catch((error) =>
+                            this.logger.error(
+                                `[${ScheduledTasksService.name}].processPowerStateChange => ` +
+                                    `Error : ${error}`,
+                            ),
+                        );
+                },
+            );
         }
         this.collectDataService.start();
         await this.servicesService.getSystemInfo();
         await this.energyMeteringService.updatePowerCoefficient();
         this.logger.info(`[${ScheduledTasksService.name}].${this.runOnStart.name} => Finish`);
+    }
+
+    @Interval(Intervals.OneSecond)
+    runEverySecond() {
+        try {
+            this.powerStateService.check();
+        } catch (error) {
+            this.logger.debug(
+                `[${ScheduledTasksService.name}].checkPowerState => ` + `Error : ${error}`,
+            );
+        }
     }
 
     @Interval(Intervals.OneSecond * 5)
@@ -139,6 +167,8 @@ export class ScheduledTasksService implements OnApplicationShutdown {
             `[${ScheduledTasksService.name}].${this.onApplicationShutdown.name} => ` +
                 `Received shutdown signal: '${signal}'`,
         );
+        this.powerStateSubscription?.unsubscribe();
+        this.powerStateSubscription = null;
         this.powerAvailabilityService.processApplicationShutdown(signal);
         this.mqttService.processApplicationShutdown(signal);
         this.collectDataService.stop();

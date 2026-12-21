@@ -6,6 +6,7 @@ import { ConfigService } from '../../src/config/config.service';
 import { DataService } from '../../src/modules/collect-data/data.service';
 import { TelegramService } from '../../src/modules/messages/telegram.service';
 import { ModbusService } from '../../src/modules/collect-data/modbus.service';
+import { PowerState, PowerStateService } from '../../src/modules/collect-data/power-state.service';
 
 describe('CollectDataService', () => {
     let service: CollectDataService;
@@ -14,6 +15,7 @@ describe('CollectDataService', () => {
     let dataServiceStub: sinon.SinonStubbedInstance<DataService>;
     let telegramStub: sinon.SinonStubbedInstance<TelegramService>;
     let modbusStub: sinon.SinonStubbedInstance<ModbusService>;
+    let powerStateStub: any;
 
     beforeEach(() => {
         loggerStub = {
@@ -45,12 +47,19 @@ describe('CollectDataService', () => {
             forceReconnect: sinon.stub(),
         } as any;
 
+        powerStateStub = {
+            processReading: sinon.stub(),
+            isPowerOff: false,
+            currentState: PowerState.On,
+        };
+
         service = new CollectDataService(
             loggerStub,
             configStub as unknown as ConfigService,
             dataServiceStub as unknown as DataService,
             telegramStub as unknown as TelegramService,
             modbusStub as unknown as ModbusService,
+            powerStateStub as unknown as PowerStateService,
         );
     });
 
@@ -62,6 +71,30 @@ describe('CollectDataService', () => {
         expect(args[1]).to.equal(configStub.serialPortSpeed);
         expect(args[2]).to.equal(configStub.slaveId);
         expect(typeof args[3]).to.equal('function');
+    });
+
+    it('modbusDataReceived should pass the voltage to the power state detector', async () => {
+        await (service as any).modbusDataReceived({
+            voltage: 230,
+            current: 1,
+            power: 230,
+            frequency: 50,
+            energyMeteringData: 0,
+        });
+        expect(powerStateStub.processReading.calledOnce).to.be.true;
+        expect(powerStateStub.processReading.getCall(0).args[0]).to.equal(230);
+    });
+
+    it('checkSerialAvailability should not send telegram during a power outage', async () => {
+        powerStateStub.isPowerOff = true;
+        (service as any).lastDataReceiveEvent = new Date(Date.now() - 30000);
+        await service.checkSerialAvailability();
+        expect(modbusStub.forceReconnect.calledOnce).to.be.true;
+        expect(telegramStub.sendTelegramMessage.notCalled).to.be.true;
+    });
+
+    it('PowerState should return the detected power state', () => {
+        expect(service.PowerState).to.equal(PowerState.On);
     });
 
     it('stop should call close', () => {

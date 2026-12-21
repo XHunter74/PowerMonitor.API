@@ -23,6 +23,12 @@ export class Constants {
     public static MaxVoltage = 400;
     public static MaxAmperage = 40;
     public static SerialDataTimeout = 20000; // 20 seconds
+    // The meter is powered from the grid: no valid reply for this long means a power outage
+    public static PowerOutageTimeout = 5000; // 5 seconds
+    // Consecutive valid meter replies needed to consider the power restored
+    public static PowerRestoreReadings = 3;
+    // Readings below this voltage are not treated as a sign of available power
+    public static MinGridVoltage = 50;
     public static CacheOneDay = Intervals.OneDay;
 }
 

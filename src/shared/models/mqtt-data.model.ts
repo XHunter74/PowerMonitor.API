@@ -4,4 +4,5 @@ export class MqttDataModel {
     PowerData: number;
     Uptime: number;
     SerialState: number;
+    PowerState: number;
 }

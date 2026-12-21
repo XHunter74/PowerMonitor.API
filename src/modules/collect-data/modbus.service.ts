@@ -31,6 +31,8 @@ export class ModbusService {
     private readonly baseReconnectDelayMs = 1000;
     private readonly maxReconnectDelayMs = 30_000;
     private readonly pollIntervalMs = 1000;
+    private portHealthy = false;
+    private consecutiveTimeouts = 0;
 
     constructor(@Inject(WINSTON_LOGGER) private readonly logger: Logger) {}
 
@@ -56,12 +58,14 @@ export class ModbusService {
     private async connectAndStartPolling(): Promise<void> {
         try {
             await this.openClient();
+            this.portHealthy = true;
             this.reconnectAttempts = 0;
             this.logger.info(
                 `[ModbusService].connectAndStartPolling => Connected to '${this.portPath}'.`,
             );
             this.startPolling();
         } catch (err) {
+            this.portHealthy = false;
             this.logger.error(
                 `[ModbusService].connectAndStartPolling => Connection failed to '${this.portPath}': ${err}`,
             );
@@ -141,10 +145,29 @@ export class ModbusService {
                 importEnergyRegs.data[1],
             );
 
+            if (this.consecutiveTimeouts > 0) {
+                this.logger.info(
+                    `[ModbusService].pollOnce => Meter replies again after ` +
+                        `${this.consecutiveTimeouts} timed out request(s).`,
+                );
+                this.consecutiveTimeouts = 0;
+            }
+
             if (this.onDataHandler) {
                 this.onDataHandler({ voltage, current, power, frequency, energyMeteringData });
             }
         } catch (err) {
+            if (ModbusService.isTimeoutError(err)) {
+                // The port is fine but the meter is silent (e.g. it has no power).
+                // Keep the port open and keep polling so the reply is seen as soon as it comes.
+                if (this.consecutiveTimeouts === 0) {
+                    this.logger.warn(
+                        `[ModbusService].pollOnce => Meter does not reply on '${this.portPath}': ${err}`,
+                    );
+                }
+                this.consecutiveTimeouts++;
+                return;
+            }
             this.logger.error(
                 `[ModbusService].pollOnce => Read error on '${this.portPath}': ${err}`,
             );
@@ -156,6 +179,10 @@ export class ModbusService {
         } finally {
             this.isReading = false;
         }
+    }
+
+    private static isTimeoutError(err: any): boolean {
+        return err?.name === 'TransactionTimedOutError' || err?.errno === 'ETIMEDOUT';
     }
 
     private scheduleReconnect(): void {
@@ -231,6 +258,14 @@ export class ModbusService {
         }
     }
 
+    /**
+     * True when the serial port was opened successfully the last time it was tried.
+     * A healthy port with a silent meter means the meter has no power.
+     */
+    isPortHealthy(): boolean {
+        return this.portHealthy;
+    }
+
     isConnected(): boolean {
         return this.client.isOpen;
     }
@@ -240,6 +275,8 @@ export class ModbusService {
             `ModbusService Status: ` +
             `path='${this.portPath}', ` +
             `isConnected=${this.isConnected()}, ` +
+            `portHealthy=${this.portHealthy}, ` +
+            `consecutiveTimeouts=${this.consecutiveTimeouts}, ` +
             `closedByUser=${this.closedByUser}, ` +
             `reconnectEnabled=${this.reconnectEnabled}, ` +
             `reconnectAttempts=${this.reconnectAttempts}/` +

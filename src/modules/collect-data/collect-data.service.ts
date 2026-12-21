@@ -10,6 +10,7 @@ import { DataService } from './data.service';
 import { ModbusService, ModbusReadingModel } from './modbus.service';
 import { randomInt } from '../../shared/utils/utils';
 import { Constants } from '../../config/constants';
+import { PowerState, PowerStateService } from './power-state.service';
 
 @Injectable()
 export class CollectDataService {
@@ -25,12 +26,17 @@ export class CollectDataService {
         return this.serialDataIsAvailable;
     }
 
+    get PowerState(): PowerState {
+        return this.powerStateService.currentState;
+    }
+
     constructor(
         @Inject(WINSTON_LOGGER) private readonly logger: Logger,
         private readonly config: ConfigService,
         private readonly dataService: DataService,
         private readonly telegramService: TelegramService,
         private readonly modbusService: ModbusService,
+        private readonly powerStateService: PowerStateService,
     ) {
         this.lastDataReceiveEvent = new Date();
         this.serialDataIsAvailable = true;
@@ -54,6 +60,7 @@ export class CollectDataService {
     private async modbusDataReceived(data: ModbusReadingModel) {
         this.lastDataReceiveEvent = new Date();
         this.serialDataIsAvailable = true;
+        this.powerStateService.processReading(data.voltage, this.lastDataReceiveEvent);
         await this.processSensorData(
             new SensorsDataModel(
                 data.voltage,
@@ -111,7 +118,8 @@ export class CollectDataService {
             );
             this.modbusService.logStatus();
             this.modbusService.forceReconnect();
-            if (!this.config.isDevEnvironment) {
+            // A silent meter during a power outage is expected: the outage is reported separately
+            if (!this.config.isDevEnvironment && !this.powerStateService.isPowerOff) {
                 await this.telegramService.sendTelegramMessage(
                     'PowerMonitor Serial Data Is Not Available',
                 );
