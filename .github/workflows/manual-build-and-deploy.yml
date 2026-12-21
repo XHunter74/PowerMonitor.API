@@ -10,12 +10,12 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
               with:
                   fetch-depth: 0
 
             - name: Set up Node.js
-              uses: actions/setup-node@v4
+              uses: actions/setup-node@v7
               with:
                   node-version: "24.11.0"
 
@@ -80,7 +80,7 @@ jobs:
                   zip -r powermonitor-api.zip dist package.json package-lock.json
 
             - name: Upload artifact
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v7
               with:
                   name: powermonitor-api-artifact
                   path: powermonitor-api.zip
@@ -90,7 +90,7 @@ jobs:
         needs: build
         steps:
             - name: Download artifact
-              uses: actions/download-artifact@v4
+              uses: actions/download-artifact@v8
               with:
                   name: powermonitor-api-artifact
 
