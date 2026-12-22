@@ -1,3 +1,3 @@
 export const environment = {
-    version: '2.0.53',
+    version: '2.0.54',
 };
