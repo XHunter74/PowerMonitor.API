@@ -32,6 +32,8 @@ export class Constants {
     public static MeterTimeoutsReopenInterval = 60;
     // The meter must also stay silent this long on the reopened port to report an outage
     public static ReopenedPortSilence = 3000; // 3 seconds
+    // During an outage zero readings are sent when there is no meter data for this long
+    public static ZeroReadingsDelay = 2000; // 2 seconds
     // Consecutive valid meter replies needed to consider the power restored
     public static PowerRestoreReadings = 3;
     // Readings below this voltage are not treated as a sign of available power

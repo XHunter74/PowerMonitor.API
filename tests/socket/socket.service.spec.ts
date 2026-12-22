@@ -13,9 +13,9 @@ describe('SocketService', () => {
     beforeEach(() => {
         logger = { info: sinon.stub() };
         subscription = { unsubscribe: sinon.stub(), closed: false };
-        // Stub collectDataService.getSensorsData.subscribe
+        // Stub collectDataService.getLiveSensorsData.subscribe
         const subscribeStub = sinon.stub().returns(subscription);
-        collectDataService = { getSensorsData: { subscribe: subscribeStub } };
+        collectDataService = { getLiveSensorsData: { subscribe: subscribeStub } };
         service = new SocketService(logger as any, collectDataService as any);
         // Mock server.emit
         serverMock = { emit: sinon.stub() };
@@ -47,9 +47,9 @@ describe('SocketService', () => {
     it('onSensorsData subscribes and emits data', () => {
         // First call: no existing subscription
         service.onSensorsData({ id: 'c1' } as any);
-        expect(collectDataService.getSensorsData.subscribe.calledOnce).to.be.true;
+        expect(collectDataService.getLiveSensorsData.subscribe.calledOnce).to.be.true;
         // Get callback passed to subscribe
-        const callback = collectDataService.getSensorsData.subscribe.firstCall.args[0];
+        const callback = collectDataService.getLiveSensorsData.subscribe.firstCall.args[0];
         const data = new SensorsDataModel(10, 2, 20, 50, 0, 1);
         // Simulate data emission
         callback(data);
@@ -60,7 +60,7 @@ describe('SocketService', () => {
         // Pre-set subscription
         (service as any).clientSubscription = subscription;
         service.onSensorsData({ id: 'c1' } as any);
-        expect(collectDataService.getSensorsData.subscribe.notCalled).to.be.true;
+        expect(collectDataService.getLiveSensorsData.subscribe.notCalled).to.be.true;
     });
 
     it('onCloseSensorsData logs info', () => {

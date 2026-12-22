@@ -26,7 +26,7 @@ describe('MqttClientService', () => {
         collectDataService = {
             SerialPortState: true,
             PowerState: 'on',
-            getSensorsData: { subscribe: sinon.stub().returns({ unsubscribe: sinon.stub() }) },
+            getLiveSensorsData: { subscribe: sinon.stub().returns({ unsubscribe: sinon.stub() }) },
         };
         mqttConnectionService = {
             onConnect: sinon.stub(),
@@ -35,7 +35,7 @@ describe('MqttClientService', () => {
             publish: sinon.stub(),
         };
         subscription = { unsubscribe: sinon.stub() };
-        collectDataService.getSensorsData.subscribe.returns(subscription);
+        collectDataService.getLiveSensorsData.subscribe.returns(subscription);
         service = new MqttClientService(
             logger,
             config,
@@ -62,6 +62,15 @@ describe('MqttClientService', () => {
         const sensorsData = new SensorsDataModel(220, 5, 1100, 50, 0, 1);
         service.publishCurrentAndVoltageData(sensorsData);
         expect(mqttConnectionService.publish.calledOnce).to.be.true;
+    });
+
+    it('publishes zero readings sent during an outage', () => {
+        const callback = collectDataService.getLiveSensorsData.subscribe.firstCall.args[0];
+        callback(new SensorsDataModel(0, 0, 0, 0, 0, 1));
+        expect(mqttConnectionService.publish.calledOnce).to.be.true;
+        const [topic, payload] = mqttConnectionService.publish.firstCall.args;
+        expect(topic).to.equal('tele/tasmota/STATE');
+        expect(JSON.parse(payload)).to.deep.equal({ Current: 0, Voltage: 0, Power: 0 });
     });
 
     it('getMqttData returns correct structure', async () => {

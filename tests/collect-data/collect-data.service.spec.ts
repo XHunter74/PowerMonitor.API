@@ -93,6 +93,59 @@ describe('CollectDataService', () => {
         expect(telegramStub.sendTelegramMessage.notCalled).to.be.true;
     });
 
+    describe('getLiveSensorsData', () => {
+        let clock: sinon.SinonFakeTimers;
+        let received: any[];
+        let subscription: any;
+        const reading = {
+            voltage: 230,
+            current: 1,
+            power: 230,
+            frequency: 50,
+            energyMeteringData: 10,
+        };
+
+        beforeEach(async () => {
+            clock = sinon.useFakeTimers({ now: new Date('2026-12-22T10:00:00Z') });
+            received = [];
+            subscription = service.getLiveSensorsData.subscribe((data) => received.push(data));
+            await (service as any).modbusDataReceived(reading);
+        });
+
+        afterEach(() => {
+            subscription.unsubscribe();
+            clock.restore();
+        });
+
+        it('should pass meter data and add nothing while the power is on', () => {
+            clock.tick(10000);
+            expect(received).to.have.length(1);
+            expect(received[0].voltage).to.equal(230);
+        });
+
+        it('should send zeros every second during an outage without storing them', () => {
+            clock.tick(5000);
+            dataServiceStub.processPowerData.resetHistory();
+            powerStateStub.isPowerOff = true;
+            received.length = 0;
+            clock.tick(3000);
+            expect(received).to.have.length(3);
+            expect(received[0]).to.include({ voltage: 0, amperage: 0, power: 0, frequency: 0 });
+            expect(dataServiceStub.processPowerData.notCalled).to.be.true;
+        });
+
+        it('should not mix zeros with real data when the meter replies again', async () => {
+            powerStateStub.isPowerOff = true;
+            clock.tick(5000);
+            received.length = 0;
+            await (service as any).modbusDataReceived(reading);
+            clock.tick(1000);
+            await (service as any).modbusDataReceived(reading);
+            clock.tick(1000);
+            expect(received.map((data) => data.voltage)).to.deep.equal([230, 230]);
+        });
+    });
+
     it('PowerState should return the detected power state', () => {
         expect(service.PowerState).to.equal(PowerState.On);
     });

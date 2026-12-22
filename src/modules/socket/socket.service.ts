@@ -53,7 +53,7 @@ export class SocketService implements OnGatewayConnection, OnGatewayDisconnect {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     onSensorsData(client) {
         if (!this.clientSubscription) {
-            this.clientSubscription = this.collectDataService.getSensorsData.subscribe(
+            this.clientSubscription = this.collectDataService.getLiveSensorsData.subscribe(
                 (data: SensorsDataModel) => {
                     this.server.emit('sensors-data', data);
                 },

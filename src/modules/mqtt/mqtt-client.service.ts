@@ -39,7 +39,7 @@ export class MqttClientService {
                 `[${MqttClientService.name}].Constructor => MQTT client error: '${JSON.stringify(error)}'`,
             );
         });
-        this.clientSubscription = this.collectDataService.getSensorsData.subscribe(
+        this.clientSubscription = this.collectDataService.getLiveSensorsData.subscribe(
             (data: SensorsDataModel) => {
                 this.publishCurrentAndVoltageData(data);
             },

@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { Observable, Subject } from 'rxjs';
+import { filter, interval, map, merge, Observable, Subject } from 'rxjs';
 import { Injectable, Inject } from '@nestjs/common';
 import { Logger } from 'winston';
 import { SensorsDataModel } from '../../shared/models/sensors-data.model';
@@ -9,7 +9,7 @@ import { TelegramService } from '../messages/telegram.service';
 import { DataService } from './data.service';
 import { ModbusService, ModbusReadingModel } from './modbus.service';
 import { randomInt } from '../../shared/utils/utils';
-import { Constants } from '../../config/constants';
+import { Constants, Intervals } from '../../config/constants';
 import { PowerState, PowerStateService } from './power-state.service';
 
 @Injectable()
@@ -20,6 +20,22 @@ export class CollectDataService {
     private sensorsDataSubject = new Subject<SensorsDataModel>();
     get getSensorsData(): Observable<SensorsDataModel> {
         return this.sensorsDataSubject.asObservable();
+    }
+
+    /**
+     * Sensors data for live displays: the silent meter is replaced
+     * with zero readings every second while the power is off.
+     */
+    get getLiveSensorsData(): Observable<SensorsDataModel> {
+        const zeroReadings = interval(Intervals.OneSecond).pipe(
+            filter(
+                () =>
+                    this.powerStateService.isPowerOff &&
+                    Date.now() - this.lastDataReceiveEvent.getTime() >= Constants.ZeroReadingsDelay,
+            ),
+            map(() => new SensorsDataModel(0, 0, 0, 0, 0, this.config.powerCoefficient)),
+        );
+        return merge(this.getSensorsData, zeroReadings);
     }
 
     get SerialPortState(): boolean {
