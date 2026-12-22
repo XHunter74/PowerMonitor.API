@@ -12,6 +12,11 @@ import { PowerState, PowerStateChange } from '../collect-data/power-state.servic
 /** Created while the power is off; holds the ISO time the outage started. */
 export const POWER_OFF_FILE = 'power.off';
 
+/** An outage that has ended; its duration is null when the last record is missing. */
+export interface FinishedOutage {
+    durationMs: number | null;
+}
+
 @Injectable()
 export class PowerAvailabilityService {
     private isUpdateBlocked = true;
@@ -114,14 +119,17 @@ export class PowerAvailabilityService {
     /**
      * Applies a power state change detected from the meter replies.
      * Must be subscribed only after processApplicationStart has finished.
+     * Returns the outage if the change has ended one, otherwise null.
      */
-    async processPowerStateChange(change: PowerStateChange) {
-        await this.runExclusive(async () => {
+    async processPowerStateChange(change: PowerStateChange): Promise<FinishedOutage | null> {
+        return this.runExclusive(async () => {
+            if (change.state === PowerState.On) {
+                return this.processPowerOn(change.at);
+            }
             if (change.state === PowerState.Off) {
                 await this.processPowerOff(change.at);
-            } else if (change.state === PowerState.On) {
-                await this.processPowerOn(change.at);
             }
+            return null;
         });
     }
 
@@ -144,10 +152,12 @@ export class PowerAvailabilityService {
         );
     }
 
-    private async processPowerOn(at: Date) {
+    private async processPowerOn(at: Date): Promise<FinishedOutage | null> {
         if (!this.isPowerOff) {
-            return;
+            return null;
         }
+        // The last record was closed when the outage started, even if the server was restarted since
+        const lastRecord = await this.getLastRecord();
         const powerAvailability = new PowerAvailability();
         powerAvailability.created = at;
         powerAvailability.updated = new Date();
@@ -159,6 +169,7 @@ export class PowerAvailabilityService {
             `[${PowerAvailabilityService.name}].${this.processPowerOn.name} => ` +
                 `New power availability period started at ${at.toISOString()}`,
         );
+        return { durationMs: lastRecord ? at.getTime() - lastRecord.updated.getTime() : null };
     }
 
     private async getLastRecord(): Promise<PowerAvailability | null> {

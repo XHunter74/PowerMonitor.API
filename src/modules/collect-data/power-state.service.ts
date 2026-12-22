@@ -35,7 +35,6 @@ export class PowerStateService {
     private goodStreak = 0;
     private isLowVoltage = false;
     private monitoringStartedAt: Date | null = null;
-    private powerOffSince: Date | null = null;
 
     private stateChangesSubject = new Subject<PowerStateChange>();
     get stateChanges(): Observable<PowerStateChange> {
@@ -101,6 +100,13 @@ export class PowerStateService {
         }
     }
 
+    /** The duration comes from the database: the state here is lost when the server restarts. */
+    notifyPowerRestored(durationMs: number | null) {
+        const duration =
+            durationMs === null ? '' : `. Outage duration: ${formatDuration(durationMs)}`;
+        this.notify(`PowerMonitor: Power restored${duration}`);
+    }
+
     private isSilenceConfirmed(now: Date): boolean {
         const silentSince = this.modbusService.getSilentSince();
         return (
@@ -120,11 +126,6 @@ export class PowerStateService {
         if (previous === PowerState.On && state === PowerState.Off) {
             this.notify('PowerMonitor: Power outage detected');
         }
-        if (previous === PowerState.Off && state === PowerState.On && this.powerOffSince) {
-            const duration = formatDuration(at.getTime() - this.powerOffSince.getTime());
-            this.notify(`PowerMonitor: Power restored. Outage duration: ${duration}`);
-        }
-        this.powerOffSince = state === PowerState.Off ? at : null;
 
         this.stateChangesSubject.next({ previous, state, at });
     }

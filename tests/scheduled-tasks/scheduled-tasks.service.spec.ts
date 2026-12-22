@@ -23,12 +23,13 @@ describe('ScheduledTasksService', () => {
             processApplicationStart: sinon.stub(),
             processApplicationShutdown: sinon.stub(),
             updatePowerAvailability: sinon.stub().resolves(),
-            processPowerStateChange: sinon.stub().resolves(),
+            processPowerStateChange: sinon.stub().resolves(null),
         };
         stateChanges = new Subject<any>();
         powerStateService = {
             stateChanges: stateChanges.asObservable(),
             check: sinon.stub(),
+            notifyPowerRestored: sinon.stub(),
         };
         collectDataService = {
             start: sinon.stub(),
@@ -92,6 +93,28 @@ describe('ScheduledTasksService', () => {
             stateChanges.next(change);
             expect(powerAvailabilityService.processPowerStateChange.calledOnceWith(change)).to.be
                 .true;
+            await new Promise(setImmediate);
+            expect(powerStateService.notifyPowerRestored.called).to.be.false;
+        });
+
+        it('should report the restored power with the duration from the database', async () => {
+            powerAvailabilityService.processPowerStateChange.resolves({ durationMs: 5400000 });
+            await service.runOnStart();
+            stateChanges.next({ state: 'on', previous: 'off', at: new Date() });
+            await new Promise(setImmediate);
+            expect(powerStateService.notifyPowerRestored.calledOnceWithExactly(5400000)).to.be.true;
+        });
+
+        it('should report the restored power even if the database fails', async () => {
+            powerAvailabilityService.processPowerStateChange.rejects(new Error('db'));
+            await service.runOnStart();
+            stateChanges.next({ state: 'off', previous: 'on', at: new Date() });
+            await new Promise(setImmediate);
+            expect(powerStateService.notifyPowerRestored.called).to.be.false;
+            stateChanges.next({ state: 'on', previous: 'off', at: new Date() });
+            await new Promise(setImmediate);
+            expect(powerStateService.notifyPowerRestored.calledOnceWithExactly(null)).to.be.true;
+            expect(logger.error.calledTwice).to.be.true;
         });
     });
 

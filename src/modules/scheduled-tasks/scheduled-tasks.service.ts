@@ -14,7 +14,11 @@ import { MqttClientService } from '../mqtt/mqtt-client.service';
 import { EnergyMeteringService } from '../power-data/energy-metering.service';
 import { Interval, Timeout } from '@nestjs/schedule';
 import { Intervals } from '../../config/constants';
-import { PowerStateService } from '../collect-data/power-state.service';
+import {
+    PowerState,
+    PowerStateChange,
+    PowerStateService,
+} from '../collect-data/power-state.service';
 import { Subscription } from 'rxjs';
 
 @Injectable()
@@ -40,22 +44,31 @@ export class ScheduledTasksService implements OnApplicationShutdown {
         if (!this.config.isDevEnvironment) {
             await this.powerAvailabilityService.processApplicationStart();
             this.powerStateSubscription = this.powerStateService.stateChanges.subscribe(
-                (change) => {
-                    this.powerAvailabilityService
-                        .processPowerStateChange(change)
-                        .catch((error) =>
-                            this.logger.error(
-                                `[${ScheduledTasksService.name}].processPowerStateChange => ` +
-                                    `Error : ${error}`,
-                            ),
-                        );
-                },
+                (change) => void this.processPowerStateChange(change),
             );
         }
         this.collectDataService.start();
         await this.servicesService.getSystemInfo();
         await this.energyMeteringService.updatePowerCoefficient();
         this.logger.info(`[${ScheduledTasksService.name}].${this.runOnStart.name} => Finish`);
+    }
+
+    private async processPowerStateChange(change: PowerStateChange) {
+        try {
+            const outage = await this.powerAvailabilityService.processPowerStateChange(change);
+            if (outage) {
+                this.powerStateService.notifyPowerRestored(outage.durationMs);
+            }
+        } catch (error) {
+            this.logger.error(
+                `[${ScheduledTasksService.name}].${this.processPowerStateChange.name} => ` +
+                    `Error : ${error}`,
+            );
+            // The database is not available, but the message must not be lost
+            if (change.state === PowerState.On) {
+                this.powerStateService.notifyPowerRestored(null);
+            }
+        }
     }
 
     @Interval(Intervals.OneSecond)

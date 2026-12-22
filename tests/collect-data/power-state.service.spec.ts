@@ -119,7 +119,7 @@ describe('PowerStateService', () => {
         expect(telegram.sendTelegramMessage.called).to.be.false;
     });
 
-    it('restores power and reports the outage duration', () => {
+    it('restores power and leaves the message to the database layer', () => {
         powerOn();
         service.check(at(2000 + Constants.PowerOutageTimeout));
         const restoreAt = 2000 + 65 * 60000;
@@ -128,7 +128,18 @@ describe('PowerStateService', () => {
         const change = changes[changes.length - 1];
         expect(change.previous).to.equal(PowerState.Off);
         expect(change.at.getTime()).to.equal(t0 + restoreAt);
-        expect(telegram.sendTelegramMessage.lastCall.args[0]).to.contain('1h 5m');
+        expect(telegram.sendTelegramMessage.calledOnceWithMatch('outage detected')).to.be.true;
+    });
+
+    it('notifyPowerRestored reports the duration when it is known', () => {
+        service.notifyPowerRestored(65 * 60000);
+        service.notifyPowerRestored(null);
+        expect(telegram.sendTelegramMessage.firstCall.args[0]).to.equal(
+            'PowerMonitor: Power restored. Outage duration: 1h 5m',
+        );
+        expect(telegram.sendTelegramMessage.secondCall.args[0]).to.equal(
+            'PowerMonitor: Power restored',
+        );
     });
 
     it('does not send telegram messages in dev environment', () => {

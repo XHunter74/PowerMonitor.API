@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { PowerAvailabilityService } from '../../src/modules/power-data/power-availability.service';
 import { PowerAvailability } from '../../src/entities/power-availability.entity';
-import { PowerState } from '../../src/modules/collect-data/power-state.service';
+import { formatDuration, PowerState } from '../../src/modules/collect-data/power-state.service';
 
 // Mocks
 class LoggerMock {
@@ -163,11 +163,12 @@ describe('PowerAvailabilityService', () => {
             repo.save.resetHistory();
             fsStub.existsSync.returns(true);
             const at = new Date('2026-12-21T12:00:00Z');
-            await service.processPowerStateChange({
+            const outage = await service.processPowerStateChange({
                 previous: PowerState.Off,
                 state: PowerState.On,
                 at,
             });
+            expect(outage).to.deep.equal({ durationMs: 2 * 3600000 });
             expect(repo.save.calledOnce).to.be.true;
             const saved = repo.save.firstCall.args[0];
             expect(saved.id).to.be.undefined;
@@ -180,11 +181,12 @@ describe('PowerAvailabilityService', () => {
         });
 
         it('power on without a preceding outage changes nothing', async () => {
-            await service.processPowerStateChange({
+            const outage = await service.processPowerStateChange({
                 previous: PowerState.Unknown,
                 state: PowerState.On,
                 at: new Date(),
             });
+            expect(outage).to.be.null;
             expect(repo.save.called).to.be.false;
         });
 
@@ -217,6 +219,38 @@ describe('PowerAvailabilityService', () => {
             });
             expect(repo.save.calledOnce).to.be.true;
             expect(repo.save.firstCall.args[0].created.getTime()).to.equal(at.getTime());
+        });
+
+        it('outage duration is taken from the database after a restart', async () => {
+            // The outage of 2026-12-22: the server was restarted at 13:12, the message said 1h 18m
+            fsStub.existsSync.callsFake((f: string) => f === 'server.off' || f === 'power.off');
+            readFileSync.returns('2026-12-22T11:00:25.748Z');
+            lastRecord.updated = new Date('2026-12-22T11:00:25.748Z');
+            await service.processApplicationStart();
+            await service.processPowerStateChange({
+                previous: PowerState.Unknown,
+                state: PowerState.Off,
+                at: new Date('2026-12-22T11:12:22.074Z'),
+            });
+            const at = new Date('2026-12-22T12:30:35.441Z');
+            const outage = await service.processPowerStateChange({
+                previous: PowerState.Off,
+                state: PowerState.On,
+                at,
+            });
+            expect(outage.durationMs).to.equal(at.getTime() - lastRecord.updated.getTime());
+            expect(formatDuration(outage.durationMs)).to.equal('1h 30m');
+        });
+
+        it('outage duration is unknown when there are no records', async () => {
+            (service as any).isPowerOff = true;
+            repo.createQueryBuilder.returns(qb(null));
+            const outage = await service.processPowerStateChange({
+                previous: PowerState.Off,
+                state: PowerState.On,
+                at: new Date(),
+            });
+            expect(outage).to.deep.equal({ durationMs: null });
         });
 
         it('unexpected restart during an outage does not create a record', async () => {
