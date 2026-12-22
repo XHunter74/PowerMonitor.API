@@ -4,6 +4,7 @@ import { Injectable, Inject } from '@nestjs/common';
 import type { Logger } from 'winston';
 import { WINSTON_LOGGER } from '../logger/logger.module';
 import { formatError } from '../../shared/utils/utils';
+import { Constants } from '../../config/constants';
 
 export interface ModbusReadingModel {
     voltage: number;
@@ -34,6 +35,8 @@ export class ModbusService {
     private readonly pollIntervalMs = 1000;
     private portHealthy = false;
     private consecutiveTimeouts = 0;
+    private silentSince: Date | null = null;
+    private readonly closeTimeoutMs = 1000;
 
     constructor(@Inject(WINSTON_LOGGER) private readonly logger: Logger) {}
 
@@ -59,14 +62,23 @@ export class ModbusService {
     private async connectAndStartPolling(): Promise<void> {
         try {
             await this.openClient();
+            if (this.closedByUser) {
+                this.closeClient();
+                return;
+            }
             this.portHealthy = true;
+            this.silentSince = new Date();
             this.reconnectAttempts = 0;
-            this.logger.info(
-                `[ModbusService].connectAndStartPolling => Connected to '${this.portPath}'.`,
-            );
+            // Periodic reopening during a long outage must not flood the log
+            if (this.consecutiveTimeouts <= Constants.MeterTimeoutsBeforeReopen) {
+                this.logger.info(
+                    `[ModbusService].connectAndStartPolling => Connected to '${this.portPath}'.`,
+                );
+            }
             this.startPolling();
         } catch (err) {
             this.portHealthy = false;
+            this.silentSince = null;
             this.logger.error(
                 `[ModbusService].connectAndStartPolling => Connection failed to '${this.portPath}': ${formatError(err)}`,
             );
@@ -101,6 +113,43 @@ export class ModbusService {
                 `[ModbusService].closeClient => Error during close: ${formatError(err)}`,
             );
         }
+    }
+
+    /**
+     * Reopens the port right away. The read of a USB adapter may stall in the driver while
+     * the port still looks open; only reopening the port recovers it.
+     */
+    private async reopenPort(): Promise<void> {
+        this.stopPolling();
+        this.silentSince = null;
+        await this.closeClientAndWait();
+        if (this.closedByUser || this.reconnectTimer) {
+            return;
+        }
+        await this.connectAndStartPolling();
+    }
+
+    private async closeClientAndWait(): Promise<void> {
+        if (!this.client.isOpen) {
+            return;
+        }
+        let timer: NodeJS.Timeout;
+        await Promise.race([
+            new Promise<void>((resolve) => {
+                try {
+                    this.client.close(() => resolve());
+                } catch (err) {
+                    this.logger.warn(
+                        `[ModbusService].closeClientAndWait => Error during close: ${formatError(err)}`,
+                    );
+                    resolve();
+                }
+            }),
+            new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, this.closeTimeoutMs);
+            }),
+        ]);
+        clearTimeout(timer);
     }
 
     private startPolling(): void {
@@ -155,22 +204,32 @@ export class ModbusService {
                 );
                 this.consecutiveTimeouts = 0;
             }
+            this.silentSince = null;
 
             if (this.onDataHandler) {
                 this.onDataHandler({ voltage, current, power, frequency, energyMeteringData });
             }
         } catch (err) {
             if (ModbusService.isTimeoutError(err)) {
-                // The port is fine but the meter is silent (e.g. it has no power).
-                // Keep the port open and keep polling so the reply is seen as soon as it comes.
+                // Either the meter has no power or the USB adapter has stalled. Reopening the port
+                // tells them apart: a powered meter replies again on the reopened port.
                 if (this.consecutiveTimeouts === 0) {
                     this.logger.warn(
                         `[ModbusService].pollOnce => Meter does not reply on '${this.portPath}': ${formatError(err)}`,
                     );
                 }
                 this.consecutiveTimeouts++;
+                if (
+                    !this.closedByUser &&
+                    (this.consecutiveTimeouts === Constants.MeterTimeoutsBeforeReopen ||
+                        this.consecutiveTimeouts % Constants.MeterTimeoutsReopenInterval === 0)
+                ) {
+                    await this.reopenPort();
+                }
                 return;
             }
+            // A damaged reply is still a reply: the silence has to be confirmed again
+            this.silentSince = null;
             this.logger.error(
                 `[ModbusService].pollOnce => Read error on '${this.portPath}': ${formatError(err)}`,
             );
@@ -262,9 +321,14 @@ export class ModbusService {
     }
 
     /**
-     * True when the serial port was opened successfully the last time it was tried.
-     * A healthy port with a silent meter means the meter has no power.
+     * Start of the meter silence on a freshly opened port, or null when the silence is not
+     * confirmed: the meter has replied, or the port has not been reopened since the last reply.
      */
+    getSilentSince(): Date | null {
+        return this.silentSince;
+    }
+
+    /** True when the serial port was opened successfully the last time it was tried. */
     isPortHealthy(): boolean {
         return this.portHealthy;
     }

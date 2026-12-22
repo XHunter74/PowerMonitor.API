@@ -25,6 +25,13 @@ export class Constants {
     public static SerialDataTimeout = 20000; // 20 seconds
     // The meter is powered from the grid: no valid reply for this long means a power outage
     public static PowerOutageTimeout = 5000; // 5 seconds
+    // Timed out requests in a row after which the serial port is reopened:
+    // a stalled USB adapter looks the same as a meter without power
+    public static MeterTimeoutsBeforeReopen = 2;
+    // While the meter stays silent the port is reopened again every N timed out requests
+    public static MeterTimeoutsReopenInterval = 60;
+    // The meter must also stay silent this long on the reopened port to report an outage
+    public static ReopenedPortSilence = 3000; // 3 seconds
     // Consecutive valid meter replies needed to consider the power restored
     public static PowerRestoreReadings = 3;
     // Readings below this voltage are not treated as a sign of available power

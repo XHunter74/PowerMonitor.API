@@ -27,7 +27,10 @@ describe('PowerStateService', () => {
 
     beforeEach(() => {
         logger = { info: sinon.stub(), debug: sinon.stub(), error: sinon.stub() };
-        modbus = { isPortHealthy: sinon.stub().returns(true) };
+        modbus = {
+            isPortHealthy: sinon.stub().returns(true),
+            getSilentSince: sinon.stub().returns(at(0)),
+        };
         telegram = { sendTelegramMessage: sinon.stub().resolves() };
         config = { isDevEnvironment: false };
         service = new PowerStateService(logger, modbus, telegram, config);
@@ -82,6 +85,28 @@ describe('PowerStateService', () => {
         modbus.isPortHealthy.returns(false);
         service.check(at(60000));
         expect(service.currentState).to.equal(PowerState.On);
+    });
+
+    it('does not switch off until the silence is confirmed on a reopened port', () => {
+        powerOn();
+        modbus.getSilentSince.returns(null);
+        service.check(at(60000));
+        expect(service.currentState).to.equal(PowerState.On);
+
+        modbus.getSilentSince.returns(at(60000));
+        service.check(at(60000 + Constants.ReopenedPortSilence - 1));
+        expect(service.currentState).to.equal(PowerState.On);
+        service.check(at(60000 + Constants.ReopenedPortSilence));
+        expect(service.currentState).to.equal(PowerState.Off);
+        expect(changes[changes.length - 1].at.getTime()).to.equal(t0 + 2000);
+    });
+
+    it('switches off when the meter replies with a too low voltage', () => {
+        powerOn();
+        modbus.getSilentSince.returns(null);
+        service.processReading(0, at(7000));
+        service.check(at(7000));
+        expect(service.currentState).to.equal(PowerState.Off);
     });
 
     it('switches off from unknown state when the meter never replied', () => {

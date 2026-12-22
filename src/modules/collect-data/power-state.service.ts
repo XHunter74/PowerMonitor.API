@@ -23,8 +23,9 @@ export interface PowerStateChange {
 
 /**
  * Detects grid power availability from the energy meter replies.
- * The meter is powered from the grid, so while the serial port is healthy
- * a silent meter means there is no power.
+ * The meter is powered from the grid, so a silent meter means there is no power,
+ * provided that it stays silent after the serial port has been reopened: otherwise
+ * a stalled USB adapter would be reported as an outage.
  */
 @Injectable()
 export class PowerStateService {
@@ -32,6 +33,7 @@ export class PowerStateService {
     private lastGoodReadingAt: Date | null = null;
     private goodStreakStartedAt: Date | null = null;
     private goodStreak = 0;
+    private isLowVoltage = false;
     private monitoringStartedAt: Date | null = null;
     private powerOffSince: Date | null = null;
 
@@ -60,7 +62,8 @@ export class PowerStateService {
     ) {}
 
     processReading(voltage: number, now: Date = new Date()) {
-        if (!(voltage >= Constants.MinGridVoltage)) {
+        this.isLowVoltage = !(voltage >= Constants.MinGridVoltage);
+        if (this.isLowVoltage) {
             this.goodStreak = 0;
             this.goodStreakStartedAt = null;
             return;
@@ -88,11 +91,22 @@ export class PowerStateService {
             this.monitoringStartedAt = now;
         }
         const lastSeen = this.lastGoodReadingAt ?? this.monitoringStartedAt;
-        if (now.getTime() - lastSeen.getTime() >= Constants.PowerOutageTimeout) {
+        if (now.getTime() - lastSeen.getTime() < Constants.PowerOutageTimeout) {
+            return;
+        }
+        if (this.isLowVoltage || this.isSilenceConfirmed(now)) {
             this.goodStreak = 0;
             this.goodStreakStartedAt = null;
             this.changeState(PowerState.Off, lastSeen);
         }
+    }
+
+    private isSilenceConfirmed(now: Date): boolean {
+        const silentSince = this.modbusService.getSilentSince();
+        return (
+            silentSince !== null &&
+            now.getTime() - silentSince.getTime() >= Constants.ReopenedPortSilence
+        );
     }
 
     private changeState(state: PowerState, at: Date) {
