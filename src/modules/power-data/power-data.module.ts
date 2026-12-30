@@ -11,11 +11,13 @@ import { EnergyMeteringService } from './energy-metering.service';
 import { PowerAcc } from '../../entities/power-acc.entity';
 import { ConfigModule } from '../../config/config.module';
 import { VoltageData } from '../../entities/voltage-data.entity';
+import { CollectDataModule } from '../collect-data/collect-data.module';
 
 @Module({
     imports: [
         LoggerModule,
         ConfigModule,
+        CollectDataModule,
         TypeOrmModule.forFeature([
             PowerAvailability,
             VoltageAmperageData,

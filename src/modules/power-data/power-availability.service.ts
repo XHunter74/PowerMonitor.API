@@ -31,6 +31,11 @@ export class PowerAvailabilityService {
         private readonly configService: ConfigService,
     ) {}
 
+    /** True while the power is off; survives a server restart. */
+    get isOutageInProgress(): boolean {
+        return this.isPowerOff;
+    }
+
     async processApplicationStart() {
         this.logger.info(
             `[${PowerAvailabilityService.name}].${this.processApplicationStart.name} => Start`,

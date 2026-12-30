@@ -9,6 +9,7 @@ import { PowerData } from '../../entities/power-data.entity';
 import { PowerAvailability } from '../../entities/power-availability.entity';
 import { Constants } from '../../config/constants';
 import { VoltageData } from '../../entities/voltage-data.entity';
+import { PowerAvailabilityService } from './power-availability.service';
 import { LogMethod } from '../../shared/decorators/log-method.decorator';
 
 @Injectable()
@@ -23,6 +24,7 @@ export class PowerDataService {
         @InjectRepository(PowerAvailability)
         private readonly powerAvailabilityRepository: Repository<PowerAvailability>,
         @Inject(CACHE_MANAGER) private cacheManager: Cache,
+        private readonly powerAvailabilityService: PowerAvailabilityService,
     ) {}
 
     @LogMethod()
@@ -181,7 +183,7 @@ export class PowerDataService {
         const now = new Date();
         now.setHours(0, 0, 0, 0);
         const isHistorical = finishDate < now;
-        const cacheKey = `powerAvailabilityData:v3:${startDate.toISOString()}:${finishDate.toISOString()}`;
+        const cacheKey = `powerAvailabilityData:v4:${startDate.toISOString()}:${finishDate.toISOString()}`;
         if (isHistorical) {
             const cached = await this.cacheManager.get<any[]>(cacheKey);
             if (cached) {
@@ -223,6 +225,22 @@ export class PowerDataService {
         });
         startRecords = startRecords.concat(finishRecords);
         startRecords = startRecords.sort((a, b) => powerDataSorter(a, b));
+        if (startRecords.length === 0) {
+            // No events in the loaded range: either the power was on or off all the time.
+            const previousRecord = await this.powerAvailabilityRepository
+                .createQueryBuilder('record')
+                .where('record.created < :startDate')
+                .orderBy('record.created', 'DESC')
+                .setParameters({ startDate: startRequestDate })
+                .getOne();
+            if (previousRecord && previousRecord.updated < startRequestDate) {
+                startRecords.push({
+                    id: previousRecord.id,
+                    type: 'F',
+                    eventDate: startRequestDate,
+                });
+            }
+        }
         if (startRecords.length > 0 && startRecords[0].type === 'S') {
             const previousRecord = await this.powerAvailabilityRepository
                 .createQueryBuilder('record')
@@ -256,6 +274,16 @@ export class PowerDataService {
                     id: 0,
                     type: 'S',
                     eventDate: finishRequestDate,
+                });
+            } else if (
+                this.powerAvailabilityService.isOutageInProgress &&
+                startRecords[startRecords.length - 1].eventDate < now
+            ) {
+                // The outage is still going on: show it up to the end of the last complete day.
+                startRecords.push({
+                    id: 0,
+                    type: 'S',
+                    eventDate: finishRequestDate < now ? finishRequestDate : now,
                 });
             }
         }
@@ -301,7 +329,7 @@ export class PowerDataService {
         const now = new Date();
         now.setHours(0, 0, 0, 0);
         const isHistorical = finishDate < now;
-        const cacheKeyDaily = `powerAvailabilityDaily:v3:${startDate.toISOString()}:${finishDate.toISOString()}`;
+        const cacheKeyDaily = `powerAvailabilityDaily:v4:${startDate.toISOString()}:${finishDate.toISOString()}`;
         if (isHistorical) {
             const cached = await this.cacheManager.get<any[]>(cacheKeyDaily);
             if (cached) {
@@ -338,7 +366,7 @@ export class PowerDataService {
         const nowMon = new Date();
         nowMon.setHours(0, 0, 0, 0);
         const isHistorical = finishDate < nowMon;
-        const cacheKeyMon = `powerAvailabilityMonthly:v3:${startDate.toISOString()}:${finishDate.toISOString()}`;
+        const cacheKeyMon = `powerAvailabilityMonthly:v4:${startDate.toISOString()}:${finishDate.toISOString()}`;
         if (isHistorical) {
             const cached = await this.cacheManager.get<any[]>(cacheKeyMon);
             if (cached) {

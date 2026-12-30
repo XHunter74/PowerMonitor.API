@@ -39,6 +39,13 @@ function fakeAvailabilityRepo(rows: AvailabilityRow[]) {
                         null
                     );
                 }
+                if (qb.whereClause.startsWith('record.created <')) {
+                    return (
+                        rows
+                            .filter((r) => r.created < qb.params.startDate)
+                            .sort((a, b) => b.created.getTime() - a.created.getTime())[0] ?? null
+                    );
+                }
                 return (
                     rows
                         .filter((r) => r.created > qb.params.finishDate)
@@ -79,6 +86,7 @@ describe('PowerDataService', () => {
     let powerDataRepo: any;
     let powerAvailabilityRepo: any;
     let cacheManager: any;
+    let powerAvailabilityService: any;
 
     beforeEach(() => {
         voltageAmperageRepo = {
@@ -91,12 +99,14 @@ describe('PowerDataService', () => {
         powerDataRepo = { createQueryBuilder: sinon.stub(), getMany: sinon.stub() };
         powerAvailabilityRepo = { createQueryBuilder: sinon.stub(), getMany: sinon.stub() };
         cacheManager = { get: sinon.stub(), set: sinon.stub() };
+        powerAvailabilityService = { isOutageInProgress: false };
         service = new PowerDataService(
             voltageAmperageRepo,
             voltageRepo,
             powerDataRepo,
             powerAvailabilityRepo,
             cacheManager,
+            powerAvailabilityService,
         );
     });
 
@@ -160,6 +170,7 @@ describe('PowerDataService', () => {
             powerDataRepo,
             powerAvailabilityRepo,
             cacheManager,
+            powerAvailabilityService,
         );
         const result = await service.getPowerAvailabilityData(
             new Date('2025-05-22'),
@@ -179,6 +190,7 @@ describe('PowerDataService', () => {
                 powerDataRepo,
                 repo as any,
                 cacheManager,
+                powerAvailabilityService,
             );
             return svc.getPowerAvailabilityData(startOfDay(startDay), endOfDay(finishDay));
         };
@@ -233,9 +245,119 @@ describe('PowerDataService', () => {
                 powerDataRepo,
                 repo as any,
                 cacheManager,
+                powerAvailabilityService,
             );
             const daily = await svc.getPowerAvailabilityDailyData(startOfDay(1), endOfDay(30));
             expect(daily.map((r) => r.day)).to.deep.equal([20, 23, 24, 25]);
+        });
+    });
+
+    describe('outage that is still going on (since 30.12 21:04)', () => {
+        const rows: AvailabilityRow[] = [
+            {
+                id: 3180,
+                created: new Date(2026, 11, 30, 13, 16, 12, 835),
+                updated: new Date(2026, 11, 30, 15, 1, 1, 364),
+            },
+            {
+                id: 3182,
+                created: new Date(2026, 11, 30, 19, 57, 14, 12),
+                updated: new Date(2026, 11, 30, 21, 4, 47, 129),
+            },
+        ];
+        const outageStart = rows[1].updated;
+        const dec = (day: number) => new Date(2026, 11, day);
+        const decEnd = (day: number) => new Date(2026, 11, day, 23, 59, 59, 999);
+        let clock: sinon.SinonFakeTimers;
+
+        const createService = (data = rows) =>
+            new PowerDataService(
+                voltageAmperageRepo,
+                voltageRepo,
+                powerDataRepo,
+                fakeAvailabilityRepo(data) as any,
+                cacheManager,
+                powerAvailabilityService,
+            );
+        const setNow = (now: Date) => {
+            clock = sinon.useFakeTimers({ now, toFake: ['Date'] });
+        };
+
+        beforeEach(() => {
+            powerAvailabilityService.isOutageInProgress = true;
+        });
+
+        afterEach(() => {
+            clock.restore();
+        });
+
+        it('is shown up to the end of the previous day', async () => {
+            setNow(new Date(2026, 11, 31, 0, 32));
+            const result = await createService().getPowerAvailabilityData(dec(30), decEnd(30));
+            expect(result).to.have.length(2);
+            expect(result[1].start).to.deep.equal(outageStart);
+            expect(result[1].finish).to.deep.equal(decEnd(30));
+            expect(result[1].day).to.equal(30);
+            expect(result[1].duration).to.equal(decEnd(30).getTime() - outageStart.getTime());
+        });
+
+        it('does not show the current day, neither alone nor in the month', async () => {
+            setNow(new Date(2026, 11, 31, 0, 32));
+            const today = await createService().getPowerAvailabilityData(dec(31), decEnd(31));
+            expect(today).to.be.empty;
+            const month = await createService().getPowerAvailabilityDailyData(dec(1), decEnd(31));
+            expect(month.map((e) => e.day)).to.deep.equal([30]);
+            expect(month[0].events).to.equal(2);
+        });
+
+        it('is not shown on the day it started', async () => {
+            setNow(new Date(2026, 11, 30, 22, 0));
+            const result = await createService().getPowerAvailabilityData(dec(30), decEnd(30));
+            expect(result).to.have.length(1);
+        });
+
+        it('is not shown when the power is on', async () => {
+            powerAvailabilityService.isOutageInProgress = false;
+            setNow(new Date(2026, 11, 31, 0, 32));
+            const result = await createService().getPowerAvailabilityData(dec(30), decEnd(30));
+            expect(result).to.have.length(1);
+        });
+
+        it('shows full days and the next month when it lasts for many days', async () => {
+            setNow(new Date(2027, 0, 5, 10, 0));
+            const start = new Date(2027, 0, 1);
+            const month = await createService().getPowerAvailabilityDailyData(
+                start,
+                new Date(2027, 0, 31, 23, 59, 59, 999),
+            );
+            expect(month.map((e) => e.day)).to.deep.equal([1, 2, 3, 4]);
+            const day = await createService().getPowerAvailabilityData(
+                new Date(2027, 0, 3),
+                new Date(2027, 0, 3, 23, 59, 59, 999),
+            );
+            expect(day).to.have.length(1);
+            expect(day[0].duration).to.equal(24 * 3600000 - 1);
+        });
+
+        it('shows the same full day after the power has returned', async () => {
+            powerAvailabilityService.isOutageInProgress = false;
+            setNow(new Date(2027, 0, 8, 10, 0));
+            const restored = new Date(2027, 0, 7, 9, 0);
+            const data = [...rows, { id: 3183, created: restored, updated: new Date() }];
+            const day = await createService(data).getPowerAvailabilityData(
+                new Date(2027, 0, 3),
+                new Date(2027, 0, 3, 23, 59, 59, 999),
+            );
+            expect(day).to.have.length(1);
+            expect(day[0].duration).to.equal(24 * 3600000 - 1);
+        });
+
+        it('shows nothing when the power was on during the whole range', async () => {
+            powerAvailabilityService.isOutageInProgress = false;
+            setNow(new Date(2027, 0, 8, 10, 0));
+            const data = [{ id: 1, created: dec(1), updated: new Date() }];
+            const day = await createService(data).getPowerAvailabilityData(dec(20), decEnd(20));
+            expect(day).to.be.empty;
         });
     });
 
@@ -265,6 +387,7 @@ describe('PowerDataService', () => {
                 powerDataRepo,
                 fakeAvailabilityRepo(firstRows) as any,
                 cacheManager,
+                powerAvailabilityService,
             );
         const yearStart = new Date(2019, 0, 1, 0, 0, 0, 0);
         const yearFinish = new Date(2019, 11, 31, 23, 59, 59, 999);
@@ -468,7 +591,7 @@ describe('PowerDataService', () => {
         it('getPowerAvailabilityData returns cached data when available', async () => {
             const start = new Date('2025-05-20');
             const finish = new Date('2025-05-23');
-            const key = `powerAvailabilityData:v3:${start.toISOString()}:${finish.toISOString()}`;
+            const key = `powerAvailabilityData:v4:${start.toISOString()}:${finish.toISOString()}`;
             const dummy = [{ start, finish, duration: 3600 }];
             cacheManager.get.withArgs(key).resolves(dummy);
             const result = await service.getPowerAvailabilityData(start, finish);
@@ -479,7 +602,7 @@ describe('PowerDataService', () => {
         it('getPowerAvailabilityDailyData returns cached data when available', async () => {
             const start = new Date('2025-05-20');
             const finish = new Date('2025-05-23');
-            const key = `powerAvailabilityDaily:v3:${start.toISOString()}:${finish.toISOString()}`;
+            const key = `powerAvailabilityDaily:v4:${start.toISOString()}:${finish.toISOString()}`;
             const dummy = [{ year: 2025, month: 5, day: 20, duration: 3600, events: 1 }];
             cacheManager.get.withArgs(key).resolves(dummy);
             const spy = sinon.spy(service, 'getPowerAvailabilityData');
@@ -492,7 +615,7 @@ describe('PowerDataService', () => {
         it('getPowerAvailabilityMonthlyData returns cached data when available', async () => {
             const start = new Date('2025-05-01');
             const finish = new Date('2025-05-24');
-            const key = `powerAvailabilityMonthly:v3:${start.toISOString()}:${finish.toISOString()}`;
+            const key = `powerAvailabilityMonthly:v4:${start.toISOString()}:${finish.toISOString()}`;
             const dummy = [{ year: 2025, month: 5, duration: 7200, events: 2 }];
             cacheManager.get.withArgs(key).resolves(dummy);
             const spy = sinon.spy(service, 'getPowerAvailabilityData');
@@ -606,6 +729,7 @@ describe('PowerDataService', () => {
             orderBy: sinon.stub().returnsThis(),
             setParameters: sinon.stub().returnsThis(),
             getMany: sinon.stub().resolves([]),
+            getOne: sinon.stub().resolves(null),
         });
         const result = await service.getPowerAvailabilityData(
             new Date('2025-05-01'),
